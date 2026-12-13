@@ -36,10 +36,15 @@ jobs:
           cache-dependency-path: js/package-lock.json
       - name: Composer validate
         run: composer validate --no-check-publish --strict
-      # Composer 2.10 blocks league/flysystem 1.x, which Flarum 1.8.19 requires.
-      # Ignore only those advisory IDs so the existing 1.8.19 lock can install.
-      - name: Allow Flarum 1.8.19 flysystem advisories
-        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn"]'
+      # Composer 2.10+ advisory blocking for pinned Flarum 1.8.19 transitive deps.
+      # Flysystem: league/flysystem 1.x is required by Flarum 1.8.19; no 1.8.19-compatible
+      # flysystem upgrade exists. Ignore only PKSA-w9tt-7782-78jx + PKSA-pwh8-d4fr-nywn.
+      # Carbon: flarum/core ^1.8.19 requires nesbot/carbon ^2.0. PKSA-4m8w-st5d-6d84 and
+      # PKSA-f7y1-63y2-26n7 affect all carbon <=3.15.1; fixed release is 3.15.2+ (outside ^2.0).
+      # No safe carbon 2.x exists yet — ignore only those two IDs. Do NOT ignore
+      # PKSA-csyb-yc4p-mnbs (fixed in carbon >=2.72.6). CI exception ≠ production risk sign-off.
+      - name: Allow pinned Flarum 1.8.19 transitive advisories (flysystem + unfixed carbon 2.x)
+        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7"]'
       - name: Install dependencies (platform-strict)
         # PHP 8.2 + declared platform extensions; no blanket --ignore-platform-reqs.
         run: composer update --no-interaction --prefer-dist
@@ -152,8 +157,8 @@ jobs:
           tools: composer:v2
           coverage: none
           extensions: dom, curl, gd, mbstring, pdo, pdo_mysql, tokenizer, xml, zip
-      - name: Allow Flarum 1.8.19 flysystem advisories
-        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn"]'
+      - name: Allow pinned Flarum 1.8.19 transitive advisories (flysystem + unfixed carbon 2.x)
+        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7"]'
       - name: Resolve flatrate/flarum-live-chat into Flarum 1.8.19
         run: |
           set -euo pipefail
@@ -163,12 +168,17 @@ jobs:
           composer create-project flarum/flarum:^1.8.0 flarum --no-interaction
           cd flarum
           composer config repositories.flatrate-live-chat path "$ROOT"
-          composer require flatrate/flarum-live-chat:*@dev flarum/core:1.8.19 --no-update --no-interaction
+          # Pin resolve smoke to patched core: PKSA-328n-y8t1-yv51 affects <=1.8.20.
+          # Package still requires ^1.8.19; 1.8.21 is the minimum fixed 1.8.x for that advisory.
+          composer require flatrate/flarum-live-chat:*@dev flarum/core:1.8.21 --no-update --no-interaction
           composer update flatrate/flarum-live-chat flarum/core --with-all-dependencies --no-interaction --prefer-dist
           CORE="$(composer show flarum/core | awk '/^versions/ {print $NF; exit}')"
           echo "resolved_core=$CORE"
-          test "$CORE" = "1.8.19" || test "$CORE" = "* 1.8.19"
+          case "$CORE" in
+            1.8.21|v1.8.21|'* 1.8.21'|'versions : *1.8.21') ;;
+            *) echo "unexpected core=$CORE"; exit 1 ;;
+          esac
           composer show flatrate/flarum-live-chat
           composer show flatrate/flarum-live-chat | grep -i pusher || true
-          composer show flarum/core | grep -E 'versions\s+:.*1\.8\.19'
+          composer show flarum/core | grep -E 'versions\s+:.*1\.8\.21'
           echo "FLARUM_CORE_RESOLVE_PASS=true"
