@@ -448,6 +448,93 @@ if [[ "${CONNECT_TOKEN}" != "403" && "${CONNECT_TOKEN}" != "401" ]]; then
 fi
 echo "REALTIME_DISABLED_FALLBACK=PASS status=${CONNECT_TOKEN}"
 
+# FORUM-LIVE-PREVIEW-001: Persistent all-member preview E2E HTTP acceptance.
+PREVIEW_ALICE_DENY="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Token ${ALICE_TOKEN}" -H 'Content-Type: application/json' -d '{"enabled":true}' "${BASE}/api/flatrate-live-chat/admin/all-member-preview")"
+deny_401_or_403 ALL_MEMBER_PREVIEW_NON_ADMIN_DENY "${PREVIEW_ALICE_DENY}"
+
+# Match production baseline: General operational OFF before turning preview ON.
+GEN_OFF_CODE="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Token ${ADMIN_TOKEN}" -H 'Content-Type: application/json' -d '{"flatrate-live-chat.general_live_enabled":"0"}' "${BASE}/api/settings")"
+if [[ "${GEN_OFF_CODE}" != "200" && "${GEN_OFF_CODE}" != "204" ]]; then
+  echo "ALL_MEMBER_PREVIEW_BASELINE_SETUP=FAIL status=${GEN_OFF_CODE}" >&2
+  exit 1
+fi
+
+PREVIEW_ON_BODY="$(mktemp)"
+PREVIEW_ON_CODE="$(curl -sS -o "${PREVIEW_ON_BODY}" -w '%{http_code}' -X POST -H "Authorization: Token ${ADMIN_TOKEN}" -H 'Content-Type: application/json' -d '{"enabled":true}' "${BASE}/api/flatrate-live-chat/admin/all-member-preview")"
+expect_status ALL_MEMBER_PREVIEW_ENABLE "${PREVIEW_ON_CODE}" 200
+php -r '
+$b = json_decode(file_get_contents($argv[1]), true);
+if (($b["allMemberPreviewEnabled"] ?? null) !== true || ($b["generalEffectiveOperational"] ?? null) !== true || ($b["generalBaseline"] ?? null) !== "0" || array_key_exists("expiry", $b) && $b["expiry"] !== null) {
+  fwrite(STDERR, "ALL_MEMBER_PREVIEW_ENABLE_PAYLOAD=FAIL " . json_encode($b) . "\n");
+  exit(1);
+}
+' "${PREVIEW_ON_BODY}"
+rm -f "${PREVIEW_ON_BODY}"
+
+ALICE_FORUM_ON="$(mktemp)"
+ALICE_FORUM_ON_CODE="$(curl -sS -o "${ALICE_FORUM_ON}" -w '%{http_code}' -H "Authorization: Token ${ALICE_TOKEN}" "${BASE}/api")"
+expect_status ALL_MEMBER_PREVIEW_FORUM_ATTRS_ON "${ALICE_FORUM_ON_CODE}" 200
+php -r '
+$a = json_decode(file_get_contents($argv[1]), true)["data"]["attributes"] ?? [];
+if (($a["flatrate-live-chat.main_live_available"] ?? null) !== true || ($a["flatrate-live-chat.brand_live_available"] ?? null) !== true || ($a["flatrate-live-chat.general_live_enabled"] ?? null) !== true) {
+  fwrite(STDERR, "ALL_MEMBER_PREVIEW_ATTRS_ON=FAIL\n");
+  exit(1);
+}
+' "${ALICE_FORUM_ON}"
+rm -f "${ALICE_FORUM_ON}"
+
+ALICE_BRAND_ON="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Token ${ALICE_TOKEN}" "${BASE}/api/flatrate-live-chat/rooms/aston-martin-live")"
+expect_status ALL_MEMBER_PREVIEW_BRAND_LOOKUP "${ALICE_BRAND_ON}" 200
+
+ALICE_ORPHAN_ON="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Token ${ALICE_TOKEN}" "${BASE}/api/flatrate-live-chat/rooms/orphan-extra-stored-live")"
+deny_403_or_404 ALL_MEMBER_PREVIEW_NONCANONICAL_DENY "${ALICE_ORPHAN_ON}"
+
+GUEST_BRAND_ON="$(curl -s -o /dev/null -w '%{http_code}' "${BASE}/api/flatrate-live-chat/rooms/aston-martin-live")"
+deny_401_or_403 ALL_MEMBER_PREVIEW_GUEST_DENY "${GUEST_BRAND_ON}"
+
+DAVE_BRAND_ON="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Token ${DAVE_TOKEN}" "${BASE}/api/flatrate-live-chat/rooms/aston-martin-live")"
+deny_401_or_403 ALL_MEMBER_PREVIEW_SUSPENDED_DENY "${DAVE_BRAND_ON}"
+
+SUB_BRAND_ON="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Token ${ALICE_TOKEN}" "${BASE}/api/flatrate-live-chat/rooms/aston-martin-live/subscription")"
+expect_status ALL_MEMBER_PREVIEW_BRAND_SUBSCRIBE "${SUB_BRAND_ON}" 200
+
+ALICE_DIR_ON="$(mktemp)"
+ALICE_DIR_ON_CODE="$(curl -sS -o "${ALICE_DIR_ON}" -w '%{http_code}' -H "Authorization: Token ${ALICE_TOKEN}" "${BASE}/api/flatrate-live-chat/live-chats")"
+expect_status ALL_MEMBER_PREVIEW_DIRECTORY_ON "${ALICE_DIR_ON_CODE}" 200
+php -r '
+$d = json_decode(file_get_contents($argv[1]), true)["data"] ?? [];
+$keys = array_map(fn($r) => $r["attributes"]["roomKey"] ?? null, $d);
+if (!in_array("community-general-live", $keys, true) || !in_array("aston-martin-live", $keys, true)) {
+  fwrite(STDERR, "ALL_MEMBER_PREVIEW_DIRECTORY_ON=FAIL keys=" . json_encode($keys) . "\n");
+  exit(1);
+}
+' "${ALICE_DIR_ON}"
+rm -f "${ALICE_DIR_ON}"
+
+BRAND_POST_ON="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H "Authorization: Token ${ALICE_TOKEN}" \
+  -d "{\"data\":{\"attributes\":{\"chat_id\":${BRAND_ID},\"message\":\"hello brand preview\"}}}" \
+  "${BASE}/api/chatmessages/${BRAND_ID}")"
+expect_status ALL_MEMBER_PREVIEW_BRAND_POST "${BRAND_POST_ON}" 201
+
+PREVIEW_OFF_BODY="$(mktemp)"
+PREVIEW_OFF_CODE="$(curl -sS -o "${PREVIEW_OFF_BODY}" -w '%{http_code}' -X POST -H "Authorization: Token ${ADMIN_TOKEN}" -H 'Content-Type: application/json' -d '{"enabled":false}' "${BASE}/api/flatrate-live-chat/admin/all-member-preview")"
+expect_status ALL_MEMBER_PREVIEW_DISABLE "${PREVIEW_OFF_CODE}" 200
+php -r '
+$b = json_decode(file_get_contents($argv[1]), true);
+if (($b["allMemberPreviewEnabled"] ?? null) !== false || ($b["generalEffectiveOperational"] ?? null) !== false || ($b["generalLiveEnabled"] ?? null) !== false) {
+  fwrite(STDERR, "ALL_MEMBER_PREVIEW_DISABLE_PAYLOAD=FAIL " . json_encode($b) . "\n");
+  exit(1);
+}
+' "${PREVIEW_OFF_BODY}"
+rm -f "${PREVIEW_OFF_BODY}"
+
+ALICE_BRAND_OFF="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Token ${ALICE_TOKEN}" "${BASE}/api/flatrate-live-chat/rooms/aston-martin-live")"
+deny_403_or_404 ALL_MEMBER_PREVIEW_BRAND_REVOKED "${ALICE_BRAND_OFF}"
+
+ALICE_GENERAL_OFF="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Token ${ALICE_TOKEN}" "${BASE}/api/flatrate-live-chat/rooms/community-general-live")"
+deny_403_or_404 ALL_MEMBER_PREVIEW_GENERAL_BASELINE_RESTORED "${ALICE_GENERAL_OFF}"
+echo "ALL_MEMBER_PREVIEW_F2_HTTP=PASS"
+
 php -r '
 $pdo = new PDO("mysql:host=".$argv[1].";port=".$argv[2].";dbname=".$argv[3].";charset=utf8mb4", $argv[4], $argv[5], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $rooms = (int) $pdo->query("SELECT COUNT(*) FROM neonchat_chats")->fetchColumn();

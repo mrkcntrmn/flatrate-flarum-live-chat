@@ -35,7 +35,8 @@ class GeneralLiveMainRollout
 
     public function __construct(
         private ?SettingsRepositoryInterface $settings = null,
-        private ?MemberBetaGate $memberBeta = null
+        private ?MemberBetaGate $memberBeta = null,
+        private ?AllMemberPreviewPolicy $allMemberPreview = null
     ) {
     }
 
@@ -69,7 +70,7 @@ class GeneralLiveMainRollout
 
     public function masterEnabled(): bool
     {
-        return GeneralLiveGate::isEnabled($this->raw(GeneralLiveGate::SETTING_KEY));
+        return $this->allMemberPreview()->generalEffectiveOperational();
     }
 
     public function adminPreviewEnabled(): bool
@@ -102,6 +103,9 @@ class GeneralLiveMainRollout
         if ($this->memberBeta()->allowsActor($actor)) {
             return true;
         }
+        if ($this->allMemberPreview()->permitsGeneral($actor)) {
+            return true;
+        }
 
         return false;
     }
@@ -113,5 +117,14 @@ class GeneralLiveMainRollout
         }
 
         return $this->memberBeta;
+    }
+
+    private function allMemberPreview(): AllMemberPreviewPolicy
+    {
+        if ($this->allMemberPreview === null) {
+            $this->allMemberPreview = new AllMemberPreviewPolicy($this->settings);
+        }
+
+        return $this->allMemberPreview;
     }
 }

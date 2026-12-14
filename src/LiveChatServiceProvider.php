@@ -6,6 +6,7 @@
 namespace FlatRate\LiveChat;
 
 use FlatRate\LiveChat\Admin\AdminDashboardService;
+use FlatRate\LiveChat\Auth\AllMemberPreviewPolicy;
 use FlatRate\LiveChat\Auth\ChatAuthorization;
 use FlatRate\LiveChat\Catalog\RoomCatalog;
 use FlatRate\LiveChat\Provisioner\ProductionRoomReconcileService;
@@ -31,6 +32,7 @@ class LiveChatServiceProvider extends AbstractServiceProvider
 {
     public function register()
     {
+        $this->container->singleton(AllMemberPreviewPolicy::class);
         $this->container->singleton(ChatAuthorization::class);
         $this->container->singleton(RoomCatalog::class);
         $this->container->singleton(RolloutProfile::class);

@@ -164,6 +164,7 @@ export default class LiveChatRoomsDashboard extends Component {
                 <h3>Rollout gates</h3>
                 <div className="FlatRateLiveAdminGates">
                     {this.gate('General operational', this.data.gates.generalLiveEnabled)}
+                    {this.gate('All-Member Preview', this.data.gates.allMemberPreviewEnabled)}
                     {this.gate('Admin Preview', this.data.gates.adminPreviewEnabled)}
                     {this.gate('Member Beta', this.data.gates.memberBetaEnabled)}
                     {this.gate('Broad User Live', this.data.gates.userLiveEnabled)}

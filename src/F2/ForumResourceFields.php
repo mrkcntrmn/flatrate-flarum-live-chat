@@ -5,6 +5,7 @@ namespace FlatRate\LiveChat\F2;
 use Flarum\Api\Context;
 use Flarum\Api\Schema;
 use Flarum\Settings\SettingsRepositoryInterface;
+use FlatRate\LiveChat\Auth\AllMemberPreviewPolicy;
 use FlatRate\LiveChat\Auth\BrandLiveAdminPreview;
 use FlatRate\LiveChat\Auth\BrandLiveAvailability;
 use FlatRate\LiveChat\Auth\ChatAuthorization;
@@ -54,7 +55,7 @@ class ForumResourceFields
             ->get(function () {
                 $settings = resolve(SettingsRepositoryInterface::class);
 
-                return GeneralLiveGate::isEnabled($settings->get(GeneralLiveGate::SETTING_KEY));
+                return (new AllMemberPreviewPolicy($settings))->generalEffectiveOperational();
             });
 
         $fields[] = Schema\Boolean::make(GeneralLiveMainRollout::FORUM_ATTRIBUTE)

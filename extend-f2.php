@@ -16,6 +16,7 @@ use Flarum\Extend;
 use Flarum\Frontend\Document;
 use Flarum\User\User;
 use FlatRate\LiveChat\Api\Controllers\AdminDashboardController;
+use FlatRate\LiveChat\Api\Controllers\AllMemberPreviewController;
 use FlatRate\LiveChat\Api\Controllers\RealtimeAuthController;
 use FlatRate\LiveChat\Api\Controllers\RealtimeConnectTokenController;
 use FlatRate\LiveChat\Api\Controllers\RealtimeEgressProbeController;
@@ -71,6 +72,7 @@ return [
         ->get('/flatrate-live-chat/realtime/egress-probe', 'flatrate-live-chat.realtime.egress-probe', RealtimeEgressProbeController::class)
         ->get('/flatrate-live-chat/admin/rooms/reconcile-preview', 'flatrate-live-chat.admin.rooms.reconcile-preview', RoomReconcilePreviewController::class)
         ->get('/flatrate-live-chat/admin/dashboard', 'flatrate-live-chat.admin.dashboard', AdminDashboardController::class)
+        ->post('/flatrate-live-chat/admin/all-member-preview', 'flatrate-live-chat.admin.all-member-preview', AllMemberPreviewController::class)
         ->post('/flatrate-live-chat/admin/rooms/reconcile', 'flatrate-live-chat.admin.rooms.reconcile', RoomReconcileController::class)
         ->get('/flatrate-live-chat/live-chats', 'flatrate-live-chat.live-chats', ListLiveChatsAction::class)
         ->get('/flatrate-live-chat/rooms/{roomKey}', 'flatrate-live-chat.rooms.show', ShowLiveRoomAction::class)
@@ -95,6 +97,7 @@ return [
         ->default('flatrate-live-chat.general_live_admin_preview_enabled', '0')
         ->default('flatrate-live-chat.general_live_user_enabled', '0')
         ->default('flatrate-live-chat.member_beta_enabled', '0')
+        ->default('flatrate-live-chat.all_member_preview_enabled', '0')
         ->serializeToForum('flatrate-live-chat.settings.charlimit', 'flatrate-live-chat.settings.charlimit')
         ->serializeToForum('flatrate-live-chat.settings.display.minimize', 'flatrate-live-chat.settings.display.minimize')
         ->serializeToForum('flatrate-live-chat.settings.display.censor', 'flatrate-live-chat.settings.display.censor'),
