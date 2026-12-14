@@ -171,7 +171,7 @@ jobs:
           coverage: none
           extensions: dom, curl, gd, mbstring, pdo, pdo_mysql, tokenizer, xml, zip
       - name: Allow Flarum 1.8.19 legacy advisories
-        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7","PKSA-csyb-yc4p-mnbs"]'
+        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7","PKSA-csyb-yc4p-mnbs","PKSA-328n-y8t1-yv51"]'
       - name: Resolve flatrate/flarum-live-chat into Flarum 1.8.19
         run: |
           set -euo pipefail
