@@ -194,7 +194,8 @@ class AllMemberPreviewPolicy
                 if ($this->enabled()) {
                     return;
                 }
-                $baseline = $this->generalMasterEnabled() ? '1' : '0';
+                // Use effective operational state so an uncleaned baseline='0' is never clobbered to '1'.
+                $baseline = $this->generalEffectiveOperational() ? '1' : '0';
                 $settings->set(self::GENERAL_BASELINE_KEY, $baseline);
                 $settings->set(self::SETTING_KEY, '1');
                 $settings->set(GeneralLiveGate::SETTING_KEY, '1');
@@ -295,16 +296,24 @@ class AllMemberPreviewPolicy
             ($this->transactionRunner)($fn);
             return;
         }
+
+        $db = null;
         if (function_exists('resolve')) {
             try {
-                $db = resolve(ConnectionInterface::class);
-                if (is_object($db) && method_exists($db, 'transaction')) {
-                    $db->transaction($fn);
-                    return;
+                $candidate = resolve(ConnectionInterface::class);
+                if (is_object($candidate) && method_exists($candidate, 'transaction')) {
+                    $db = $candidate;
                 }
             } catch (\Throwable $e) {
-                // Fall back to fail-closed sequential writes when no DB container is bound.
+                $db = null;
             }
+        }
+
+        // Never catch exceptions thrown inside $db->transaction($fn): propagate
+        // rollback errors rather than re-executing outside a transaction.
+        if ($db !== null) {
+            $db->transaction($fn);
+            return;
         }
 
         $fn();

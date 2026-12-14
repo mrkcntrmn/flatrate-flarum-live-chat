@@ -462,8 +462,14 @@ class AllMemberPreviewTest extends TestCase
         $this->assertFalse($restartedPolicy->enabled());
         $this->assertFalse($restartedPolicy->generalEffectiveOperational());
 
-        // Clean ON -> fresh instance after "restart" persists ON with no expiry.
+        // Re-enabling directly after raw OFF must preserve baseline='0', not clobber to '1'.
+        $restartedPolicy->transition(true);
+        $this->assertSame('0', $settings->get(AllMemberPreviewPolicy::GENERAL_BASELINE_KEY));
         $restartedPolicy->transition(false);
+        $this->assertSame('0', $settings->get(GeneralLiveGate::SETTING_KEY));
+        $this->assertFalse($restartedPolicy->generalEffectiveOperational());
+
+        // Clean ON -> fresh instance after "restart" persists ON with no expiry.
         $restartedPolicy->transition(true);
         $afterRestart = new AllMemberPreviewPolicy($settings, $catalog);
         $this->assertTrue($afterRestart->enabled());
@@ -482,12 +488,13 @@ class AllMemberPreviewTest extends TestCase
             MemberBetaGate::SETTING_KEY => '1',
         ]);
         $policy = new AllMemberPreviewPolicy($settings, $catalog);
+        $auth = new ChatAuthorization($settings, $this->inactiveBeta($settings), $catalog, $policy);
         $service = new AdminDashboardService(
             $catalog,
             $rollout,
             new RoomReconcileSnapshot($catalog, $rollout),
             $settings,
-            new CentrifugoChannelNamer(),
+            new CentrifugoChannelNamer($auth),
             new CentrifugoPresenceStatsReader(CentrifugoClientConfig::fromEnvironment()),
             static fn (): array => [],
             static fn (array $ids, int $now): array => [],

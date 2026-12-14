@@ -16,9 +16,12 @@ export default class AllMemberPreviewControl extends Component {
         super.oninit(vnode);
         const settings = app.data?.settings || {};
         this.enabled = isEnabledSetting(settings['flatrate-live-chat.all_member_preview_enabled']);
-        this.generalOperational = settings['flatrate-live-chat.general_live_enabled'] !== '0'
-            && settings['flatrate-live-chat.general_live_enabled'] !== 0
-            && settings['flatrate-live-chat.general_live_enabled'] !== false;
+        const rawGeneral = settings['flatrate-live-chat.general_live_enabled'];
+        const masterOn = rawGeneral === undefined || rawGeneral === null || rawGeneral === '' || isEnabledSetting(rawGeneral);
+        const rawBaseline = settings['flatrate-live-chat.all_member_preview_general_baseline'];
+        const uncleanedOffBaseline =
+            !this.enabled && rawBaseline !== undefined && rawBaseline !== null && rawBaseline !== '' && !isEnabledSetting(rawBaseline);
+        this.generalOperational = masterOn && !uncleanedOffBaseline;
         this.saving = false;
         this.error = '';
     }
@@ -60,8 +63,8 @@ export default class AllMemberPreviewControl extends Component {
                     <div>
                         <h3 style="margin: 0 0 4px 0;">All-member Live preview</h3>
                         <p style="margin: 0; opacity: 0.85;">
-                            Opens General Live and all 45 canonical Brand Live rooms to eligible signed-in members.
-                            No automatic expiry — remains enabled until manually disabled.
+                            Opens General Live and all 45 canonical Brand Live rooms to eligible signed-in members. No automatic expiry — remains
+                            enabled until manually disabled.
                         </p>
                         <small style="display: block; margin-top: 6px;">
                             Status: <strong>{this.enabled ? 'ON' : 'OFF'}</strong>

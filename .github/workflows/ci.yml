@@ -44,11 +44,11 @@ jobs:
           cache-dependency-path: js/package-lock.json
       - name: Composer validate
         run: composer validate --no-check-publish --strict
-      # Flarum 1.8.19 requires league/flysystem 1.x. Composer 2.10 blocks those
-      # advisories. The exception stays on the Flarum 1 lane only.
-      - name: Allow Flarum 1.8.19 flysystem advisories
+      # Flarum 1.8.19 requires league/flysystem 1.x and nesbot/carbon 2.x.
+      # Composer 2.10 blocks those advisories. The exception stays on the Flarum 1 lane only.
+      - name: Allow Flarum 1.8.19 legacy advisories
         if: matrix.lane == 'f1'
-        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn"]'
+        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7","PKSA-csyb-yc4p-mnbs"]'
       - name: Install Flarum 1 dependencies
         if: matrix.lane == 'f1'
         run: composer update --no-interaction --prefer-dist
@@ -170,8 +170,8 @@ jobs:
           tools: composer:v2
           coverage: none
           extensions: dom, curl, gd, mbstring, pdo, pdo_mysql, tokenizer, xml, zip
-      - name: Allow Flarum 1.8.19 flysystem advisories
-        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn"]'
+      - name: Allow Flarum 1.8.19 legacy advisories
+        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7","PKSA-csyb-yc4p-mnbs"]'
       - name: Resolve flatrate/flarum-live-chat into Flarum 1.8.19
         run: |
           set -euo pipefail
