@@ -32,6 +32,7 @@ class DeleteMessageHandler
         $actor->assertPermission(!$message->type);
 
         $chat = $this->chats->findOrFail($message->chat_id, $actor);
+        $this->auth->assertCanReadRoom($actor, $chat);
 
         $isOwner = (int) $message->user_id === (int) $actor->id;
         if (!$isOwner) {

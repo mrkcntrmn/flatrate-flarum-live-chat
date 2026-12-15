@@ -30,12 +30,26 @@ final class FetchMessagesAction implements RequestHandlerInterface
         $actor = RequestUtil::getActor($request);
         $params = $request->getQueryParams();
         $chatId = Arr::get($params, 'chat_id', Arr::get($params, 'filter.chat_id'));
-        if ($chatId === null || $chatId === '') {
+        if ($chatId === null || $chatId === '' || !is_numeric($chatId) || (int) $chatId <= 0) {
+            return new JsonResponse(['errors' => [['status' => '400', 'code' => 'invalid_parameters']]], 400, ['Cache-Control' => 'private, no-store']);
+        }
+
+        $query = Arr::get($params, 'query', 0);
+        if (is_array($query)) {
+            if (count($query) > \FlatRate\LiveChat\Commands\FetchMessageHandler::MAX_QUERY_IDS) {
+                return new JsonResponse(['errors' => [['status' => '400', 'code' => 'invalid_parameters']]], 400, ['Cache-Control' => 'private, no-store']);
+            }
+            foreach ($query as $item) {
+                if (!is_scalar($item)) {
+                    return new JsonResponse(['errors' => [['status' => '400', 'code' => 'invalid_parameters']]], 400, ['Cache-Control' => 'private, no-store']);
+                }
+            }
+        } elseif ($query !== null && !is_scalar($query)) {
             return new JsonResponse(['errors' => [['status' => '400', 'code' => 'invalid_parameters']]], 400, ['Cache-Control' => 'private, no-store']);
         }
 
         try {
-            $messages = $this->bus->dispatch(new FetchMessage(Arr::get($params, 'query', 0), $actor, (int) $chatId));
+            $messages = $this->bus->dispatch(new FetchMessage($query, $actor, (int) $chatId));
         } catch (ModelNotFoundException $e) {
             return new JsonResponse(['errors' => [['status' => '404', 'code' => 'not_found']]], 404, ['Cache-Control' => 'private, no-store']);
         } catch (PermissionDeniedException $e) {

@@ -535,6 +535,71 @@ ALICE_GENERAL_OFF="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: T
 deny_403_or_404 ALL_MEMBER_PREVIEW_GENERAL_BASELINE_RESTORED "${ALICE_GENERAL_OFF}"
 echo "ALL_MEMBER_PREVIEW_F2_HTTP=PASS"
 
+# FORUM-LIVE-SECURITY-001: Real F2 HTTP regressions for room-scoped retrieval, mutation auth, and floodgate.
+GEN_ON_SEC="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Token ${ADMIN_TOKEN}" -H 'Content-Type: application/json' -d '{"flatrate-live-chat.general_live_enabled":"1"}' "${BASE}/api/settings")"
+if [[ "${GEN_ON_SEC}" != "200" && "${GEN_ON_SEC}" != "204" ]]; then
+  echo "SEC01_SETUP=FAIL status=${GEN_ON_SEC}" >&2
+  exit 1
+fi
+
+# Seed a distinct message in the hidden Brand room (unauthorized for Alice while preview is OFF).
+BRAND_SECRET_MSG_ID="$(php -r '
+$pdo = new PDO("mysql:host=".$argv[1].";port=".$argv[2].";dbname=".$argv[3].";charset=utf8mb4", $argv[4], $argv[5], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$stmt = $pdo->prepare("INSERT INTO neonchat_messages (chat_id, user_id, message, created_at, type) VALUES (?, ?, ?, NOW(), 0)");
+$stmt->execute([(int) $argv[6], 1, "isolated-brand-fixture-msg"]);
+echo $pdo->lastInsertId();
+' "${DB_HOST}" "${DB_PORT}" "${DB_NAME}" "${DB_USER}" "${DB_PASS}" "${BRAND_ID}")"
+
+# SEC-01: Mixed-room query[] must return ONLY General room MSG1 and NEVER the hidden Brand message or its author.
+SEC01_OUT="$(mktemp)"
+SEC01_CODE="$(curl -sS -o "${SEC01_OUT}" -w '%{http_code}' -H "Authorization: Token ${ALICE_TOKEN}" "${BASE}/api/chatmessages?chat_id=${GENERAL_ID}&query[]=${MSG1}&query[]=${BRAND_SECRET_MSG_ID}")"
+expect_status SEC01_MIXED_ROOM_QUERY "${SEC01_CODE}" 200
+php -r '
+$body = json_decode(file_get_contents($argv[1]), true);
+$allowedId = (string) $argv[2];
+$forbiddenId = (string) $argv[3];
+$ids = array_map(fn($r) => (string) ($r["id"] ?? ""), $body["data"] ?? []);
+$raw = file_get_contents($argv[1]);
+if (!in_array($allowedId, $ids, true)) {
+  fwrite(STDERR, "SEC01_ROOM_ISOLATION=FAIL missing_authorized_msg ids=" . json_encode($ids) . "\n");
+  exit(1);
+}
+if (in_array($forbiddenId, $ids, true) || str_contains($raw, "isolated-brand-fixture-msg")) {
+  fwrite(STDERR, "SEC01_ROOM_ISOLATION=FAIL cross_room_row_returned\n");
+  exit(1);
+}
+' "${SEC01_OUT}" "${MSG1}" "${BRAND_SECRET_MSG_ID}"
+rm -f "${SEC01_OUT}"
+echo "SEC01_ROOM_ISOLATION_HTTP=PASS"
+
+# SEC-03: Empty actions and suspended actor edit must be denied (403) without modifying DB.
+SEC03_EMPTY="$(curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'Content-Type: application/json' -H "Authorization: Token ${ALICE_TOKEN}" \
+  -d '{"data":{"attributes":{"actions":{}}}}' "${BASE}/api/chatmessages/${MSG1}")"
+deny_401_or_403 SEC03_EMPTY_ACTIONS_DENY "${SEC03_EMPTY}"
+
+SEC03_SUSP="$(curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'Content-Type: application/json' -H "Authorization: Token ${DAVE_TOKEN}" \
+  -d '{"data":{"attributes":{"actions":{"msg":"suspended-edit"}}}}' "${BASE}/api/chatmessages/${MSG1}")"
+deny_401_or_403 SEC03_SUSPENDED_EDIT_DENY "${SEC03_SUSP}"
+echo "SEC03_MUTATION_AUTH_HTTP=PASS"
+
+# C11: Nonzero floodgate (2 messages / 60 seconds) rejects over-limit post with 429 on F2.
+FG_SET="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Token ${ADMIN_TOKEN}" -H 'Content-Type: application/json' \
+  -d '{"flatrate-live-chat.settings.floodgate.number":"2","flatrate-live-chat.settings.floodgate.time":"60 seconds"}' "${BASE}/api/settings")"
+if [[ "${FG_SET}" != "200" && "${FG_SET}" != "204" ]]; then
+  echo "C11_FLOODGATE_SETUP=FAIL status=${FG_SET}" >&2
+  exit 1
+fi
+FG_POST1="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H "Authorization: Token ${BOB_TOKEN}" \
+  -d "{\"data\":{\"attributes\":{\"chat_id\":${GENERAL_ID},\"message\":\"fg-1\"}}}" "${BASE}/api/chatmessages/${GENERAL_ID}")"
+expect_status C11_FLOODGATE_POST1 "${FG_POST1}" 201
+FG_POST2="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H "Authorization: Token ${BOB_TOKEN}" \
+  -d "{\"data\":{\"attributes\":{\"chat_id\":${GENERAL_ID},\"message\":\"fg-2\"}}}" "${BASE}/api/chatmessages/${GENERAL_ID}")"
+expect_status C11_FLOODGATE_POST2 "${FG_POST2}" 201
+FG_POST3="$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -H "Authorization: Token ${BOB_TOKEN}" \
+  -d "{\"data\":{\"attributes\":{\"chat_id\":${GENERAL_ID},\"message\":\"fg-3-throttled\"}}}" "${BASE}/api/chatmessages/${GENERAL_ID}")"
+expect_status C11_FLOODGATE_REJECT "${FG_POST3}" 429
+echo "C11_FLOODGATE_F2_HTTP=PASS"
+
 php -r '
 $pdo = new PDO("mysql:host=".$argv[1].";port=".$argv[2].";dbname=".$argv[3].";charset=utf8mb4", $argv[4], $argv[5], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
 $rooms = (int) $pdo->query("SELECT COUNT(*) FROM neonchat_chats")->fetchColumn();

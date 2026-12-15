@@ -19,6 +19,8 @@ class CentrifugoClientConfig
     public const DEFAULT_AUDIENCE = 'flatrate-realtime';
     public const DEFAULT_CONNECTION_TTL = 300;
     public const DEFAULT_SUBSCRIPTION_TTL = 300;
+    public const MAX_CONNECTION_TTL = 300;
+    public const MAX_SUBSCRIPTION_TTL = 300;
 
     public const EXPECTED_WS_SCHEME = 'wss';
     public const EXPECTED_WS_HOST = 'realtime.flatrate.wiki';
@@ -50,7 +52,9 @@ class CentrifugoClientConfig
         private string $publishUrlSource = self::URL_SOURCE_ENV,
         private string $edgeKeySource = CentrifugoSecretResolver::SOURCE_MISSING,
         private string $apiKeySource = CentrifugoSecretResolver::SOURCE_MISSING,
-        private string $jwtPrivateKeySource = CentrifugoSecretResolver::SOURCE_MISSING
+        private string $jwtPrivateKeySource = CentrifugoSecretResolver::SOURCE_MISSING,
+        private bool $connectionTokenTtlClamped = false,
+        private bool $subscriptionTokenTtlClamped = false
     ) {
     }
 
@@ -91,8 +95,13 @@ class CentrifugoClientConfig
 
         $issuer = self::env('FLATRATE_LIVE_CHAT_CENTRIFUGO_JWT_ISSUER') ?: self::DEFAULT_ISSUER;
         $audience = self::env('FLATRATE_LIVE_CHAT_CENTRIFUGO_JWT_AUDIENCE') ?: self::DEFAULT_AUDIENCE;
-        $connTtl = (int) (self::env('FLATRATE_LIVE_CHAT_CENTRIFUGO_CONNECTION_TTL') ?: self::DEFAULT_CONNECTION_TTL);
-        $subTtl = (int) (self::env('FLATRATE_LIVE_CHAT_CENTRIFUGO_SUBSCRIPTION_TTL') ?: self::DEFAULT_SUBSCRIPTION_TTL);
+        $rawConnTtl = (int) (self::env('FLATRATE_LIVE_CHAT_CENTRIFUGO_CONNECTION_TTL') ?: self::DEFAULT_CONNECTION_TTL);
+        $rawSubTtl = (int) (self::env('FLATRATE_LIVE_CHAT_CENTRIFUGO_SUBSCRIPTION_TTL') ?: self::DEFAULT_SUBSCRIPTION_TTL);
+
+        $connClamped = $rawConnTtl > self::MAX_CONNECTION_TTL;
+        $subClamped = $rawSubTtl > self::MAX_SUBSCRIPTION_TTL;
+        $connTtl = $rawConnTtl <= 0 ? self::DEFAULT_CONNECTION_TTL : min($rawConnTtl, self::MAX_CONNECTION_TTL);
+        $subTtl = $rawSubTtl <= 0 ? self::DEFAULT_SUBSCRIPTION_TTL : min($rawSubTtl, self::MAX_SUBSCRIPTION_TTL);
 
         return new self(
             $websocketUrl,
@@ -103,15 +112,17 @@ class CentrifugoClientConfig
             self::JWT_ALGORITHM,
             $issuer,
             $audience,
-            $connTtl > 0 ? $connTtl : self::DEFAULT_CONNECTION_TTL,
-            $subTtl > 0 ? $subTtl : self::DEFAULT_SUBSCRIPTION_TTL,
+            $connTtl,
+            $subTtl,
             $forceDisabled,
             $allowInsecure,
             $wsSource,
             $publishSource,
             $edge['source'],
             $api['source'],
-            $jwt['source']
+            $jwt['source'],
+            $connClamped,
+            $subClamped
         );
     }
 
@@ -158,7 +169,10 @@ class CentrifugoClientConfig
         if ($this->jwtIssuer === '' || $this->jwtAudience === '') {
             return false;
         }
-        if ($this->connectionTokenTtl <= 0 || $this->subscriptionTokenTtl <= 0) {
+        if ($this->connectionTokenTtl <= 0
+            || $this->connectionTokenTtl > self::MAX_CONNECTION_TTL
+            || $this->subscriptionTokenTtl <= 0
+            || $this->subscriptionTokenTtl > self::MAX_SUBSCRIPTION_TTL) {
             return false;
         }
         return $this->urlsAreTlsSafe();
@@ -382,6 +396,8 @@ class CentrifugoClientConfig
             'jwtAudience' => $this->jwtAudience,
             'connectionTokenTtl' => $this->connectionTokenTtl,
             'subscriptionTokenTtl' => $this->subscriptionTokenTtl,
+            'connectionTokenTtlClamped' => $this->connectionTokenTtlClamped,
+            'subscriptionTokenTtlClamped' => $this->subscriptionTokenTtlClamped,
             'urlsTlsSafe' => $this->urlsAreTlsSafe(),
             'allowInsecure' => $this->allowInsecure,
             'forceDisabled' => $this->forceDisabled,
