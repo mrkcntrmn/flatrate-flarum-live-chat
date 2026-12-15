@@ -98,7 +98,7 @@ class EditMessageHandler
         $this->auth->assertCanReadRoom($actor, $chat);
 
         $chatUser = $chat->getChatUser($actor);
-        $canModerate = ($chatUser && $chatUser->role != 0)
+        $canModerate = ($chatUser && !$chatUser->removed_at && $chatUser->role != 0)
             || $actor->isAdmin()
             || $actor->can(ChatAuthorization::PERM_MODERATE);
 

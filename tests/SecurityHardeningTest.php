@@ -17,11 +17,39 @@ use FlatRate\LiveChat\Realtime\CentrifugoClientConfig;
 use FlatRate\LiveChat\Realtime\CentrifugoSecretResolver;
 use FlatRate\LiveChat\Rollout\RoomAudience;
 use FlatRate\LiveChat\Rollout\RoomVisibility;
+use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\Exception\PermissionDeniedException;
 use Flarum\User\User;
 use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use PHPUnit\Framework\TestCase;
+
+class SecurityHardeningSettings implements SettingsRepositoryInterface
+{
+    public function __construct(public array $data = [])
+    {
+    }
+
+    public function all(): array
+    {
+        return $this->data;
+    }
+
+    public function get($key, $default = null): mixed
+    {
+        return array_key_exists($key, $this->data) ? $this->data[$key] : $default;
+    }
+
+    public function set($key, $value): void
+    {
+        $this->data[$key] = $value;
+    }
+
+    public function delete($key): void
+    {
+        unset($this->data[$key]);
+    }
+}
 
 /**
  * Recording query builder stub to assert structural SQL constraints on MessageRepository::queryVisible().
@@ -185,7 +213,7 @@ class SecurityHardeningTest extends TestCase
         $msgRepo = new RecordingMessageRepository();
         $chat = $this->generalChat(43);
         $actor = $this->user(55);
-        $auth = new ChatAuthorization(new MutablePreviewSettings([GeneralLiveGate::SETTING_KEY => '1']));
+        $auth = new ChatAuthorization(new SecurityHardeningSettings([GeneralLiveGate::SETTING_KEY => '1']));
 
         $chatRepo = new class($auth, $chat) extends ChatRepository {
             public function __construct(ChatAuthorization $auth, private Chat $fixedChat)
@@ -292,7 +320,7 @@ class SecurityHardeningTest extends TestCase
         };
 
         $chat = $this->generalChat(43);
-        $settings = new MutablePreviewSettings([GeneralLiveGate::SETTING_KEY => '1']);
+        $settings = new SecurityHardeningSettings([GeneralLiveGate::SETTING_KEY => '1']);
         $auth = new ChatAuthorization($settings);
         $chatRepo = new class($auth, $chat) extends ChatRepository {
             public function __construct(ChatAuthorization $auth, private Chat $fixedChat)
@@ -348,6 +376,105 @@ class SecurityHardeningTest extends TestCase
             $handler->handle(new EditMessage(77, $this->user(55), ['attributes' => ['actions' => ['msg' => 'after-removal']]]));
             $this->fail('Expected PermissionDeniedException for removed member');
         } catch (PermissionDeniedException $e) {
+            $this->assertSame(0, $dispatched);
+        }
+
+        // 6. Removed room-level moderator (role=1, removed_at set) cannot hide another user's message.
+        $chat->fakePivot = (object) ['role' => 1, 'removed_at' => '2026-12-10 12:00:00'];
+        try {
+            $handler->handle(new EditMessage(77, $this->user(88), ['attributes' => ['actions' => ['hide' => true]]]));
+            $this->fail('Expected PermissionDeniedException for removed room-level moderator');
+        } catch (PermissionDeniedException $e) {
+            $this->assertSame(0, $dispatched);
+        }
+    }
+
+    /** SEC-03: DeleteMessageHandler enforces pre-lookup auth, removed-member denial, and delete permission parity. */
+    public function testDeleteMessageHandlerEnforcesParityAndPreventsExistenceOracle(): void
+    {
+        $dispatched = 0;
+        $events = $this->createMock(Dispatcher::class);
+        $events->method('dispatch')->willReturnCallback(function () use (&$dispatched) {
+            $dispatched++;
+        });
+
+        $msg = new class extends Message {
+            public bool $saved = false;
+            public bool $deleted = false;
+            public function save(array $options = []) { $this->saved = true; return true; }
+            public function delete() { $this->deleted = true; return true; }
+        };
+        $msg->id = 77;
+        $msg->chat_id = 43;
+        $msg->user_id = 55;
+        $msg->type = 0;
+
+        $findCalls = 0;
+        $msgRepo = new class($msg, $findCalls) extends MessageRepository {
+            public function __construct(private Message $fixedMsg, private int &$calls)
+            {
+            }
+
+            public function findOrFail($id)
+            {
+                $this->calls++;
+                return $this->fixedMsg;
+            }
+        };
+
+        $chat = $this->generalChat(43);
+        $settings = new SecurityHardeningSettings([GeneralLiveGate::SETTING_KEY => '1']);
+        $auth = new ChatAuthorization($settings);
+        $chatRepo = new class($auth, $chat) extends ChatRepository {
+            public function __construct(ChatAuthorization $auth, private Chat $fixedChat)
+            {
+                parent::__construct($auth);
+            }
+
+            public function findOrFail($id, $actor)
+            {
+                return $this->fixedChat;
+            }
+        };
+
+        $handler = new \FlatRate\LiveChat\Commands\DeleteMessageHandler($msgRepo, $chatRepo, $events, $auth);
+
+        // 1. Guest denied BEFORE findOrFail (no 404/403 existence oracle).
+        try {
+            $handler->handle(new \FlatRate\LiveChat\Commands\DeleteMessage(999, $this->user(null)));
+            $this->fail('Expected PermissionDeniedException for guest');
+        } catch (PermissionDeniedException $e) {
+            $this->assertSame(0, $findCalls);
+            $this->assertSame(0, $dispatched);
+        }
+
+        // 2. Owner without delete permission denied.
+        try {
+            $handler->handle(new \FlatRate\LiveChat\Commands\DeleteMessage(77, $this->user(55, canDelete: false)));
+            $this->fail('Expected PermissionDeniedException for owner missing delete permission');
+        } catch (PermissionDeniedException $e) {
+            $this->assertFalse($msg->deleted);
+            $this->assertSame(0, $dispatched);
+        }
+
+        // 3. Removed non-moderator owner denied.
+        $chat->fakePivot = (object) ['role' => 0, 'removed_at' => '2026-12-10 12:00:00'];
+        try {
+            $handler->handle(new \FlatRate\LiveChat\Commands\DeleteMessage(77, $this->user(55, canDelete: true)));
+            $this->fail('Expected PermissionDeniedException for removed owner');
+        } catch (PermissionDeniedException $e) {
+            $this->assertFalse($msg->deleted);
+            $this->assertSame(0, $dispatched);
+        }
+
+        // 4. General master OFF denies delete even for active owner.
+        $chat->fakePivot = (object) ['role' => 0, 'removed_at' => null];
+        $settings->set(GeneralLiveGate::SETTING_KEY, '0');
+        try {
+            $handler->handle(new \FlatRate\LiveChat\Commands\DeleteMessage(77, $this->user(55, canDelete: true)));
+            $this->fail('Expected PermissionDeniedException when General master OFF');
+        } catch (PermissionDeniedException $e) {
+            $this->assertFalse($msg->deleted);
             $this->assertSame(0, $dispatched);
         }
     }

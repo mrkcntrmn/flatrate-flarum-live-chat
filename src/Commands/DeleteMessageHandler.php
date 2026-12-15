@@ -13,6 +13,7 @@ use FlatRate\LiveChat\Auth\ChatAuthorization;
 use FlatRate\LiveChat\ChatRepository;
 use FlatRate\LiveChat\Event\Message\Deleting;
 use FlatRate\LiveChat\MessageRepository;
+use Flarum\User\Exception\PermissionDeniedException;
 
 class DeleteMessageHandler
 {
@@ -27,6 +28,10 @@ class DeleteMessageHandler
     public function handle(DeleteMessage $command)
     {
         $actor = $command->actor;
+        $this->auth->assertNotGuest($actor);
+        $this->auth->assertNotSuspended($actor);
+        $this->auth->assertEnabled($actor);
+
         $message = $this->messages->findOrFail($command->id);
 
         $actor->assertPermission(!$message->type);
@@ -34,12 +39,17 @@ class DeleteMessageHandler
         $chat = $this->chats->findOrFail($message->chat_id, $actor);
         $this->auth->assertCanReadRoom($actor, $chat);
 
+        $chatUser = $chat->getChatUser($actor);
+        $isGlobalModerator = $actor->isAdmin() || $actor->can(ChatAuthorization::PERM_MODERATE);
         $isOwner = (int) $message->user_id === (int) $actor->id;
+
         if (!$isOwner) {
             $this->auth->assertCanModerate($actor);
         } else {
-            $this->auth->assertNotSuspended($actor);
-            $this->auth->assertEnabled($actor);
+            if ($chatUser && $chatUser->removed_at && !$isGlobalModerator) {
+                throw new PermissionDeniedException();
+            }
+            $actor->assertCan('flatrate-live-chat.permissions.delete');
         }
 
         $this->events->dispatch(new Deleting($message, $actor));
