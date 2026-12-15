@@ -11,9 +11,12 @@ namespace FlatRate\LiveChat\Commands;
 use FlatRate\LiveChat\Auth\ChatAuthorization;
 use FlatRate\LiveChat\ChatRepository;
 use FlatRate\LiveChat\MessageRepository;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 
 class FetchMessageHandler
 {
+    public const MAX_QUERY_IDS = 100;
+
     public function __construct(
         private MessageRepository $messages,
         private ChatRepository $chats,
@@ -31,7 +34,25 @@ class FetchMessageHandler
         $this->auth->assertCanReadMessages($actor, $chat);
 
         if (is_array($query)) {
-            return $this->messages->queryVisible($chat, $actor)->whereIn('id', $query)->get();
+            $ids = [];
+            foreach ($query as $rawId) {
+                if (is_int($rawId) || (is_string($rawId) && ctype_digit($rawId))) {
+                    $id = (int) $rawId;
+                    if ($id > 0) {
+                        $ids[$id] = $id;
+                    }
+                }
+                if (count($ids) >= self::MAX_QUERY_IDS) {
+                    break;
+                }
+            }
+            if ($ids === []) {
+                return new EloquentCollection();
+            }
+
+            return $this->messages->queryVisible($chat, $actor)
+                ->whereIn('id', array_values($ids))
+                ->get();
         }
 
         return $this->messages->fetch($query, $actor, $chat);

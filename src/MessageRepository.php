@@ -43,53 +43,63 @@ class MessageRepository
     }
     
     /**
-     * Query for visible messages
+     * Query for visible messages strictly scoped to the authorized room.
      *
      * @param  Chat     $chat
-     * @param  User 	$actor
+     * @param  User     $actor
      * @return Builder
-     *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
      */
     public function queryVisible(Chat $chat, User $actor)
     {
-        $settings = resolve(SettingsRepositoryInterface::class);
-
         $query = $this->query();
+        $chatId = (int) ($chat->id ?? 0);
+        if ($chatId <= 0) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        // Structural room-isolation invariant: no caller can retrieve rows outside $chat.
+        $query->where('chat_id', $chatId);
+
         $chatUser = $chat->getChatUser($actor);
 
-        if(!$chatUser || !$chatUser->role)
+        if ($chatUser && $chatUser->removed_at) {
+            $query->where('created_at', '<=', $chatUser->removed_at);
+        }
+
+        if (!$chatUser || !$chatUser->role || $chatUser->removed_at) {
             $query->where(function ($query) use ($actor) {
                 $query->whereNull('deleted_by')
-                ->orWhere('deleted_by', $actor->id);
+                    ->orWhere('deleted_by', $actor->id);
             });
+        }
 
         return $query;
     }
 
     /**
-     * Fetching visible messages by message id
-     * 
-     * @param  int 		$id
-     * @param  User     $actor
-     * @param  int      $chat_id
-     * @return array
+     * Fetching visible messages around a timestamp within the authorized room.
      *
-     * @throws \Illuminate\Database\Eloquent\ModelNotFoundException
+     * @param  mixed    $time
+     * @param  User     $actor
+     * @param  Chat     $chat
+     * @return \Illuminate\Database\Eloquent\Collection
      */
     public function fetch($time, User $actor, Chat $chat)
     {
-        $chatUser = $chat->getChatUser($actor);
+        try {
+            $cursor = new Carbon($time);
+        } catch (\Throwable $e) {
+            $cursor = Carbon::now();
+        }
 
-        $top = $this->queryVisible($chat, $actor)->where('chat_id', $chat->id);
-        if($chatUser && $chatUser->removed_at)
-            $top->where('created_at', '<=', $chatUser->removed_at);
-        $top->where('created_at', '>=', new Carbon($time))->limit($this->messages_per_fetch + 1);
+        $top = $this->queryVisible($chat, $actor)
+            ->where('created_at', '>=', $cursor)
+            ->limit($this->messages_per_fetch + 1);
 
-        $bottom = $this->queryVisible($chat, $actor)->where('chat_id', $chat->id);
-        if($chatUser && $chatUser->removed_at)
-            $bottom->where('created_at', '<=', $chatUser->removed_at);
-        $bottom->where('created_at', '<', new Carbon($time))->orderBy('id', 'desc')->limit($this->messages_per_fetch);
+        $bottom = $this->queryVisible($chat, $actor)
+            ->where('created_at', '<', $cursor)
+            ->orderBy('id', 'desc')
+            ->limit($this->messages_per_fetch);
 
         $messages = $top->union($bottom);
 
