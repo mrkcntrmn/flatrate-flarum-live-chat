@@ -205,6 +205,13 @@ class SecurityHardeningTest extends TestCase
         $repo->queryVisible($chat, $actor);
         $this->assertContains(['chat_id', 43, null], $repo->lastBuilder->wheres);
         $this->assertContains(['created_at', '<=', $removedAt], $repo->lastBuilder->wheres);
+
+        // Removed room-level moderator (role=1, removed_at set) must NOT see other users' deleted messages.
+        $removedModChat = $this->generalChat(43, (object) ['role' => 1, 'removed_at' => $removedAt]);
+        $repo->queryVisible($removedModChat, $actor);
+        $this->assertContains(['chat_id', 43, null], $repo->lastBuilder->wheres);
+        $this->assertContains(['created_at', '<=', $removedAt], $repo->lastBuilder->wheres);
+        $this->assertContains(['nested', [['null', 'deleted_by'], ['or', 'deleted_by', 55, null]]], $repo->lastBuilder->wheres);
     }
 
     /** SEC-01: FetchMessageHandler sanitizes, deduplicates, bounds array IDs, and routes through room-scoped queryVisible. */

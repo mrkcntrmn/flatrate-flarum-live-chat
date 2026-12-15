@@ -66,7 +66,7 @@ class MessageRepository
             $query->where('created_at', '<=', $chatUser->removed_at);
         }
 
-        if (!$chatUser || !$chatUser->role) {
+        if (!$chatUser || !$chatUser->role || $chatUser->removed_at) {
             $query->where(function ($query) use ($actor) {
                 $query->whereNull('deleted_by')
                     ->orWhere('deleted_by', $actor->id);
