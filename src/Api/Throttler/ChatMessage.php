@@ -9,6 +9,7 @@
 namespace FlatRate\LiveChat\Api\Throttler;
 
 use DateTime;
+use Flarum\Http\RequestUtil;
 use Flarum\Settings\SettingsRepositoryInterface;
 use FlatRate\LiveChat\Message;
 
@@ -26,17 +27,22 @@ class ChatMessage
 
     public function __invoke($request): ?bool
     {
-        $actor = $request->getAttribute('actor');
         $routeName = $request->getAttribute('routeName');
         $chatRoutes = [
             'neonchat.chatmessages.post',
             'flatrate-live-chat.chatmessages.post',
         ];
 
-        // Flarum ThrottleApi: false overrides ALL throttlers; only return true/false
-        // for chat post routes. Non-matching routes must be ignored (null).
+        // Flarum ThrottleApi: false overrides ALL throttlers; only return true
+        // when the actor exceeds the chat floodgate limit, and null otherwise.
         if (!in_array($routeName, $chatRoutes, true)) {
             return null;
+        }
+
+        try {
+            $actor = RequestUtil::getActor($request);
+        } catch (\Throwable $e) {
+            $actor = $request->getAttribute('actor');
         }
 
         if (!$actor || !$actor->id) {
@@ -44,17 +50,23 @@ class ChatMessage
         }
 
         $number = (int) $this->settings->get('flatrate-live-chat.settings.floodgate.number');
-        $time = $this->settings->get('flatrate-live-chat.settings.floodgate.time') ?: '10 seconds';
+        $time = trim((string) ($this->settings->get('flatrate-live-chat.settings.floodgate.time') ?: '10 seconds'));
 
         if ($number <= 0) {
             return null;
         }
 
-        $count = Message::where('created_at', '>=', new DateTime('-' . $time))
+        try {
+            $since = new DateTime('-' . $time);
+        } catch (\Throwable $e) {
+            $since = new DateTime('-10 seconds');
+        }
+
+        $count = Message::where('created_at', '>=', $since)
             ->where('user_id', $actor->id)
             ->count();
 
-        // Throttle when the actor has already posted `number` messages in the window.
-        return $count >= $number;
+        // Return true when throttled; null allows other throttlers to run.
+        return $count >= $number ? true : null;
     }
 }

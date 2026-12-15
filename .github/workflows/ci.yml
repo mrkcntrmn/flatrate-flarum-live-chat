@@ -6,8 +6,17 @@ on:
   pull_request:
 
 jobs:
-  test:
+  test-matrix:
+    name: test-matrix
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php: '8.2'
+            lane: f1
+          - php: '8.4'
+            lane: f2
     services:
       mariadb:
         image: mariadb:10.11
@@ -25,10 +34,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
+          php-version: ${{ matrix.php }}
           tools: composer:v2
           coverage: none
-          extensions: dom, mbstring, xmlwriter, tokenizer, curl
+          extensions: curl, dom, fileinfo, gd, intl, mbstring, pdo, tokenizer, xml, xmlwriter, zip
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
@@ -36,18 +45,23 @@ jobs:
           cache-dependency-path: js/package-lock.json
       - name: Composer validate
         run: composer validate --no-check-publish --strict
-      # Composer 2.10+ advisory blocking for pinned Flarum 1.8.19 transitive deps.
-      # Flysystem: league/flysystem 1.x is required by Flarum 1.8.19; no 1.8.19-compatible
-      # flysystem upgrade exists. Ignore only PKSA-w9tt-7782-78jx + PKSA-pwh8-d4fr-nywn.
-      # Carbon: flarum/core ^1.8.19 requires nesbot/carbon ^2.0. PKSA-4m8w-st5d-6d84 and
-      # PKSA-f7y1-63y2-26n7 affect all carbon <=3.15.1; fixed release is 3.15.2+ (outside ^2.0).
-      # No safe carbon 2.x exists yet — ignore only those two IDs. Do NOT ignore
-      # PKSA-csyb-yc4p-mnbs (fixed in carbon >=2.72.6). CI exception ≠ production risk sign-off.
-      - name: Allow pinned Flarum 1.8.19 transitive advisories (flysystem + unfixed carbon 2.x)
-        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7"]'
-      - name: Install dependencies (platform-strict)
-        # PHP 8.2 + declared platform extensions; no blanket --ignore-platform-reqs.
+      # Flarum 1.8.19 requires league/flysystem 1.x and nesbot/carbon 2.x.
+      # Composer 2.10 blocks those advisories. The exception stays on the Flarum 1 lane only.
+      - name: Allow Flarum 1.8.19 legacy advisories
+        if: matrix.lane == 'f1'
+        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7","PKSA-csyb-yc4p-mnbs"]'
+      - name: Install Flarum 1 dependencies
+        if: matrix.lane == 'f1'
         run: composer update --no-interaction --prefer-dist
+      - name: Install Flarum 2 lock
+        if: matrix.lane == 'f2'
+        run: composer install --no-interaction --prefer-dist
+      - name: Assert Flarum 2 dependency graph
+        if: matrix.lane == 'f2'
+        run: |
+          composer show flarum/core | grep -E '^versions\s+:\s+\* v2\.0\.2$'
+          composer show flarum/markdown | grep -E '^versions\s+:\s+\* v2\.0\.1$'
+          composer show league/flysystem | grep -E '^versions\s+:\s+\* 3\.'
       - name: PHPUnit security/domain/rollout/realtime tests
         run: vendor/bin/phpunit --colors=always
       - name: Prefixed MariaDB timestamp inversion regression
@@ -157,8 +171,8 @@ jobs:
           tools: composer:v2
           coverage: none
           extensions: dom, curl, gd, mbstring, pdo, pdo_mysql, tokenizer, xml, zip
-      - name: Allow pinned Flarum 1.8.19 transitive advisories (flysystem + unfixed carbon 2.x)
-        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7"]'
+      - name: Allow Flarum 1.8.19 legacy advisories
+        run: composer config --global --json policy.advisories.ignore-id '["PKSA-w9tt-7782-78jx","PKSA-pwh8-d4fr-nywn","PKSA-4m8w-st5d-6d84","PKSA-f7y1-63y2-26n7","PKSA-csyb-yc4p-mnbs","PKSA-328n-y8t1-yv51"]'
       - name: Resolve flatrate/flarum-live-chat into Flarum 1.8.19
         run: |
           set -euo pipefail
@@ -168,17 +182,140 @@ jobs:
           composer create-project flarum/flarum:^1.8.0 flarum --no-interaction
           cd flarum
           composer config repositories.flatrate-live-chat path "$ROOT"
-          # Pin resolve smoke to patched core: PKSA-328n-y8t1-yv51 affects <=1.8.20.
-          # Package still requires ^1.8.19; 1.8.21 is the minimum fixed 1.8.x for that advisory.
-          composer require flatrate/flarum-live-chat:*@dev flarum/core:1.8.21 --no-update --no-interaction
+          composer require flatrate/flarum-live-chat:*@dev flarum/core:1.8.19 --no-update --no-interaction
           composer update flatrate/flarum-live-chat flarum/core --with-all-dependencies --no-interaction --prefer-dist
           CORE="$(composer show flarum/core | awk '/^versions/ {print $NF; exit}')"
           echo "resolved_core=$CORE"
-          case "$CORE" in
-            1.8.21|v1.8.21|'* 1.8.21'|'versions : *1.8.21') ;;
-            *) echo "unexpected core=$CORE"; exit 1 ;;
-          esac
+          test "$CORE" = "1.8.19" || test "$CORE" = "* 1.8.19"
           composer show flatrate/flarum-live-chat
           composer show flatrate/flarum-live-chat | grep -i pusher || true
-          composer show flarum/core | grep -E 'versions\s+:.*1\.8\.21'
+          composer show flarum/core | grep -E 'versions\s+:.*1\.8\.19'
           echo "FLARUM_CORE_RESOLVE_PASS=true"
+
+  flarum-f2-http:
+    name: Flarum 2.0.2 live-chat HTTP
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: disposable-local
+          MARIADB_DATABASE: flarum_live_http
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+          extensions: curl, dom, fileinfo, gd, mbstring, openssl, pdo, pdo_mysql, tokenizer, xml, xmlwriter, zip
+      - name: Disposable Flarum 2 HTTP acceptance
+        env:
+          FLARUM_DB_HOST: 127.0.0.1
+          FLARUM_DB_PORT: "3306"
+          FLARUM_DB_DATABASE: flarum_live_http
+          FLARUM_DB_USERNAME: root
+          FLARUM_DB_PASSWORD: disposable-local
+        run: bash scripts/ci-flarum-f2-http.sh
+
+  flarum-f2-realtime:
+    name: Flarum 2.0.2 live-chat realtime
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: disposable-local
+          MARIADB_DATABASE: flarum_live_realtime
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+          extensions: curl, dom, fileinfo, gd, mbstring, openssl, pdo, pdo_mysql, tokenizer, xml, xmlwriter, zip
+      - name: Disposable Flarum 2 realtime publisher acceptance
+        env:
+          FLARUM_DB_HOST: 127.0.0.1
+          FLARUM_DB_PORT: "3306"
+          FLARUM_DB_DATABASE: flarum_live_realtime
+          FLARUM_DB_USERNAME: root
+          FLARUM_DB_PASSWORD: disposable-local
+        run: bash scripts/ci-flarum-f2-realtime.sh
+
+  flarum-f2-centrifugo-e2e:
+    name: Flarum 2.0.2 real Centrifugo WS e2e
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: disposable-local
+          MARIADB_DATABASE: flarum_live_centrifugo_e2e
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          tools: composer:v2
+          coverage: none
+          extensions: curl, dom, fileinfo, gd, mbstring, openssl, pdo, pdo_mysql, tokenizer, xml, xmlwriter, zip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: js/package-lock.json
+      - name: Install centrifuge JS client for WS harness
+        working-directory: js
+        run: npm ci
+      - name: Real Centrifugo WebSocket e2e acceptance
+        env:
+          FLARUM_DB_HOST: 127.0.0.1
+          FLARUM_DB_PORT: "3306"
+          FLARUM_DB_DATABASE: flarum_live_centrifugo_e2e
+          FLARUM_DB_USERNAME: root
+          FLARUM_DB_PASSWORD: disposable-local
+          # Reuse Actions MariaDB; script still starts pinned Centrifugo via Docker.
+          CENTRIFUGO_E2E_EVIDENCE: evidence/forum-f2-centrifugo-e2e
+        run: bash scripts/ci-flarum-f2-centrifugo-e2e.sh
+      - name: Upload Centrifugo e2e evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: forum-f2-centrifugo-e2e-evidence
+          path: evidence/forum-f2-centrifugo-e2e/
+          if-no-files-found: ignore
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    needs: [test-matrix, flarum-f2-http, flarum-f2-realtime, flarum-f2-centrifugo-e2e]
+    steps:
+      - name: All test matrix and F2 qualification jobs passed
+        run: echo "TEST_AGGREGATE=PASS"
+

@@ -40,7 +40,11 @@ class BrandLiveAvailability
             return true;
         }
 
-        return $this->memberBetaPresentation($actor);
+        if ($this->memberBetaPresentation($actor)) {
+            return true;
+        }
+
+        return $this->authorization()->allowsAllMemberPreview($actor);
     }
 
     private function memberBetaPresentation(User $actor): bool

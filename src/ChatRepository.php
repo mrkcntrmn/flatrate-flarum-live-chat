@@ -176,7 +176,7 @@ class ChatRepository
 
         if (
             !$this->auth->canPreviewHiddenChatRooms($actor)
-            && $this->auth->allowsApprovedMemberBeta($actor)
+            && ($this->auth->allowsApprovedMemberBeta($actor) || $this->auth->allowsAllMemberPreview($actor))
         ) {
             $hiddenQuery = $this->query()
                 ->where('type', 1)

@@ -32,8 +32,13 @@ use FlatRate\LiveChat\Api\Controllers\ShowLiveRoomController;
 use FlatRate\LiveChat\Api\Controllers\SubscribeRoomController;
 use FlatRate\LiveChat\Api\Controllers\UnsubscribeRoomController;
 use FlatRate\LiveChat\Api\Controllers\AdminDashboardController;
+use FlatRate\LiveChat\Api\Controllers\AllMemberPreviewController;
 use FlatRate\LiveChat\Console\DoctorCommand;
 use FlatRate\LiveChat\Realtime\CentrifugoClientConfig;
+
+if (!class_exists(\Flarum\Api\Controller\AbstractShowController::class)) {
+    return require __DIR__.'/extend-f2.php';
+}
 
 return [
     (new Extend\Frontend('admin'))
@@ -74,6 +79,7 @@ return [
         ->get('/flatrate-live-chat/realtime/egress-probe', 'flatrate-live-chat.realtime.egress-probe', RealtimeEgressProbeController::class)
         ->get('/flatrate-live-chat/admin/rooms/reconcile-preview', 'flatrate-live-chat.admin.rooms.reconcile-preview', RoomReconcilePreviewController::class)
         ->get('/flatrate-live-chat/admin/dashboard', 'flatrate-live-chat.admin.dashboard', AdminDashboardController::class)
+        ->post('/flatrate-live-chat/admin/all-member-preview', 'flatrate-live-chat.admin.all-member-preview', AllMemberPreviewController::class)
         ->post('/flatrate-live-chat/admin/rooms/reconcile', 'flatrate-live-chat.admin.rooms.reconcile', RoomReconcileController::class)
         ->get('/flatrate-live-chat/live-chats', 'flatrate-live-chat.live-chats', ListLiveChatsController::class)
         ->get('/flatrate-live-chat/rooms/{roomKey}', 'flatrate-live-chat.rooms.show', ShowLiveRoomController::class)
@@ -109,11 +115,9 @@ return [
             $nav = $settings->get('flatrate-live-chat.live_chats_navigation_enabled');
             $attributes['flatrate-live-chat.live_chats_navigation_enabled'] =
                 $nav === '1' || $nav === 1 || $nav === true || $nav === 'true';
-            // Migration-safe: absent setting preserves General Live enabled.
+            // Effective General Live operational status (master kill switch wins).
             $attributes['flatrate-live-chat.general_live_enabled'] =
-                \FlatRate\LiveChat\Auth\GeneralLiveGate::isEnabled(
-                    $settings->get(\FlatRate\LiveChat\Auth\GeneralLiveGate::SETTING_KEY)
-                );
+                (new \FlatRate\LiveChat\Auth\AllMemberPreviewPolicy($settings))->generalEffectiveOperational();
             // Actor-effective pinned MAIN gate. Raw rollout settings stay admin-only.
             $mainRollout = new \FlatRate\LiveChat\Auth\GeneralLiveMainRollout($settings);
             $attributes[\FlatRate\LiveChat\Auth\GeneralLiveMainRollout::FORUM_ATTRIBUTE] =
@@ -146,6 +150,7 @@ return [
         ->default('flatrate-live-chat.general_live_admin_preview_enabled', '0')
         ->default('flatrate-live-chat.general_live_user_enabled', '0')
         ->default('flatrate-live-chat.member_beta_enabled', '0')
+        ->default('flatrate-live-chat.all_member_preview_enabled', '0')
         ->serializeToForum('flatrate-live-chat.settings.charlimit', 'flatrate-live-chat.settings.charlimit')
         ->serializeToForum('flatrate-live-chat.settings.display.minimize', 'flatrate-live-chat.settings.display.minimize')
         ->serializeToForum('flatrate-live-chat.settings.display.censor', 'flatrate-live-chat.settings.display.censor'),

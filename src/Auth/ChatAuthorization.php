@@ -33,7 +33,8 @@ class ChatAuthorization
     public function __construct(
         private ?SettingsRepositoryInterface $settings = null,
         private ?MemberBetaGate $memberBeta = null,
-        private ?RoomCatalog $catalog = null
+        private ?RoomCatalog $catalog = null,
+        private ?AllMemberPreviewPolicy $allMemberPreview = null
     ) {
     }
 
@@ -43,22 +44,12 @@ class ChatAuthorization
     }
 
     /**
-     * Admin operational gate for General Live. Migration-safe: absent => enabled.
+     * Effective operational gate for General Live.
+     * Master OFF always denies; uncleaned preview baseline '0' fails closed.
      */
     public function isGeneralLiveEnabled(): bool
     {
-        $raw = null;
-        if ($this->settings !== null) {
-            $raw = $this->settings->get(GeneralLiveGate::SETTING_KEY);
-        } elseif (function_exists('resolve')) {
-            try {
-                $raw = resolve(SettingsRepositoryInterface::class)->get(GeneralLiveGate::SETTING_KEY);
-            } catch (\Throwable $e) {
-                $raw = null;
-            }
-        }
-
-        return GeneralLiveGate::isEnabled($raw);
+        return $this->allMemberPreview()->generalEffectiveOperational();
     }
 
     /**
@@ -153,13 +144,18 @@ class ChatAuthorization
         }
 
         // Hidden / staff-preview rooms: staff preview first, unchanged.
-        // Approved member beta may open an exact canonical Brand room only.
+        // Approved member beta or active all-member preview may open an exact
+        // canonical Brand room only.
         if ($visibility === RoomVisibility::HIDDEN || $audience === RoomAudience::STAFF_PREVIEW) {
             if ($this->canPreviewHiddenChatRooms($actor)) {
                 return true;
             }
 
-            return $this->approvedBetaCanAccessCanonicalBrandRoom($actor, $chat);
+            if ($this->approvedBetaCanAccessCanonicalBrandRoom($actor, $chat)) {
+                return true;
+            }
+
+            return $this->allMemberPreview()->permitsCanonicalBrand($actor, $chat);
         }
 
         return false;
@@ -172,6 +168,22 @@ class ChatAuthorization
     public function allowsApprovedMemberBeta(User $actor): bool
     {
         return $this->memberBeta()->allowsActor($actor);
+    }
+
+    /**
+     * Active all-member preview for an authenticated, non-suspended member
+     * holding base Live view permission. Does not grant staff preview.
+     */
+    public function allowsAllMemberPreview(User $actor): bool
+    {
+        return $this->allMemberPreview()->enabled()
+            && $this->allMemberPreview()->eligible($actor);
+    }
+
+    public function canAccessHiddenCanonicalBrandRooms(User $actor): bool
+    {
+        return $this->allowsApprovedMemberBeta($actor)
+            || $this->allowsAllMemberPreview($actor);
     }
 
     private function approvedBetaCanAccessCanonicalBrandRoom(User $actor, Chat $chat): bool
@@ -190,6 +202,15 @@ class ChatAuthorization
         }
 
         return $this->memberBeta;
+    }
+
+    private function allMemberPreview(): AllMemberPreviewPolicy
+    {
+        if ($this->allMemberPreview === null) {
+            $this->allMemberPreview = new AllMemberPreviewPolicy($this->settings, $this->roomCatalog());
+        }
+
+        return $this->allMemberPreview;
     }
 
     private function roomCatalog(): RoomCatalog

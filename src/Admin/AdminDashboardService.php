@@ -163,11 +163,11 @@ final class AdminDashboardService
     /** @return array<string,bool> */
     private function gates(): array
     {
+        $preview = new \FlatRate\LiveChat\Auth\AllMemberPreviewPolicy($this->settings, $this->catalog);
+
         return [
             'dashboardEnabled' => $this->enabled(),
-            'generalLiveEnabled' => GeneralLiveGate::isEnabled(
-                $this->settings->get(GeneralLiveGate::SETTING_KEY)
-            ),
+            'generalLiveEnabled' => $preview->generalEffectiveOperational(),
             'adminPreviewEnabled' => GeneralLiveMainRollout::isOptInEnabled(
                 $this->settings->get(GeneralLiveMainRollout::ADMIN_PREVIEW_SETTING_KEY)
             ),
@@ -177,6 +177,7 @@ final class AdminDashboardService
             'memberBetaEnabled' => MemberBetaGate::isEnabledValue(
                 $this->settings->get(MemberBetaGate::SETTING_KEY)
             ),
+            'allMemberPreviewEnabled' => $preview->enabled(),
         ];
     }
 
@@ -190,14 +191,16 @@ final class AdminDashboardService
             return [
                 'adminPreview' => $gates['generalLiveEnabled'] && $gates['adminPreviewEnabled'],
                 'approvedMemberBeta' => $gates['generalLiveEnabled'] && $gates['memberBetaEnabled'],
-                'broadMember' => $gates['generalLiveEnabled'] && $gates['userLiveEnabled'],
+                'allMemberPreview' => $gates['generalLiveEnabled'] && $gates['allMemberPreviewEnabled'],
+                'broadMember' => $gates['generalLiveEnabled'] && ($gates['userLiveEnabled'] || $gates['allMemberPreviewEnabled']),
             ];
         }
 
         return [
             'adminPreview' => $gates['adminPreviewEnabled'],
             'approvedMemberBeta' => $gates['memberBetaEnabled'],
-            'broadMember' => false,
+            'allMemberPreview' => $gates['allMemberPreviewEnabled'],
+            'broadMember' => $gates['allMemberPreviewEnabled'],
         ];
     }
 
